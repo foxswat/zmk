@@ -1443,3 +1443,9 @@
 /* Apple Globe key */
 #define C_AC_NEXT_KEYBOARD_LAYOUT_SELECT (ZMK_HID_USAGE(HID_USAGE_CONSUMER, 0x029D))
 #define GLOBE (C_AC_NEXT_KEYBOARD_LAYOUT_SELECT)
+
+/* Apple Fn/Globe as a genuine Apple Vendor Top Case keyboard_fn usage.
+ * Unlike GLOBE (a consumer usage), this is the same HID event a real Apple
+ * keyboard sends for its Fn/Globe key, so macOS applies the full native
+ * Globe semantics (e.g. "Press globe to: Change Input Source"). */
+#define APPLE_FN (ZMK_HID_USAGE(HID_USAGE_APPLE_VENDOR_TOP_CASE, HID_USAGE_APPLE_VENDOR_TOP_CASE_KEYBOARD_FN))

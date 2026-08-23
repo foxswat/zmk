@@ -18,6 +18,9 @@ static struct zmk_hid_keyboard_report keyboard_report = {
 static struct zmk_hid_consumer_report consumer_report = {.report_id = ZMK_HID_REPORT_ID_CONSUMER,
                                                          .body = {.keys = {0}}};
 
+static struct zmk_hid_apple_fn_report apple_fn_report = {.report_id = ZMK_HID_REPORT_ID_APPLE_FN,
+                                                         .body = {.keys = {0}}};
+
 #if IS_ENABLED(CONFIG_ZMK_USB_BOOT)
 
 static zmk_hid_boot_report_t boot_report = {.modifiers = 0, ._reserved = 0, .keys = {0}};
@@ -341,12 +344,30 @@ bool zmk_hid_consumer_is_pressed(zmk_key_t key) {
     return false;
 }
 
+int zmk_hid_apple_fn_press(zmk_key_t key) {
+    apple_fn_report.body.keys[0] = key;
+    return 0;
+}
+
+int zmk_hid_apple_fn_release(zmk_key_t key) {
+    if (apple_fn_report.body.keys[0] == key) {
+        apple_fn_report.body.keys[0] = 0;
+    }
+    return 0;
+}
+
+void zmk_hid_apple_fn_clear(void) { memset(&apple_fn_report.body, 0, sizeof(apple_fn_report.body)); }
+
+bool zmk_hid_apple_fn_is_pressed(zmk_key_t key) { return apple_fn_report.body.keys[0] == key; }
+
 int zmk_hid_press(uint32_t usage) {
     switch (ZMK_HID_USAGE_PAGE(usage)) {
     case HID_USAGE_KEY:
         return zmk_hid_keyboard_press(ZMK_HID_USAGE_ID(usage));
     case HID_USAGE_CONSUMER:
         return zmk_hid_consumer_press(ZMK_HID_USAGE_ID(usage));
+    case HID_USAGE_APPLE_VENDOR_TOP_CASE:
+        return zmk_hid_apple_fn_press(ZMK_HID_USAGE_ID(usage));
     }
     return -EINVAL;
 }
@@ -357,6 +378,8 @@ int zmk_hid_release(uint32_t usage) {
         return zmk_hid_keyboard_release(ZMK_HID_USAGE_ID(usage));
     case HID_USAGE_CONSUMER:
         return zmk_hid_consumer_release(ZMK_HID_USAGE_ID(usage));
+    case HID_USAGE_APPLE_VENDOR_TOP_CASE:
+        return zmk_hid_apple_fn_release(ZMK_HID_USAGE_ID(usage));
     }
     return -EINVAL;
 }
@@ -367,6 +390,8 @@ bool zmk_hid_is_pressed(uint32_t usage) {
         return zmk_hid_keyboard_is_pressed(ZMK_HID_USAGE_ID(usage));
     case HID_USAGE_CONSUMER:
         return zmk_hid_consumer_is_pressed(ZMK_HID_USAGE_ID(usage));
+    case HID_USAGE_APPLE_VENDOR_TOP_CASE:
+        return zmk_hid_apple_fn_is_pressed(ZMK_HID_USAGE_ID(usage));
     }
     return false;
 }
@@ -471,6 +496,8 @@ void zmk_hid_mouse_clear(void) {
 struct zmk_hid_keyboard_report *zmk_hid_get_keyboard_report(void) { return &keyboard_report; }
 
 struct zmk_hid_consumer_report *zmk_hid_get_consumer_report(void) { return &consumer_report; }
+
+struct zmk_hid_apple_fn_report *zmk_hid_get_apple_fn_report(void) { return &apple_fn_report; }
 
 #if IS_ENABLED(CONFIG_ZMK_POINTING)
 

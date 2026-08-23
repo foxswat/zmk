@@ -50,3 +50,10 @@
 #define HID_USAGE_ARCADE (0x91)         // Arcade
 #define HID_USAGE_GAMING (0x92)         // Gaming Device
 #define HID_USAGE_FIDO (0xF1D0)         // FIDO Alliance
+
+/* Apple vendor pages (kHIDPage_AppleVendor / kHIDPage_AppleVendorTopCase) */
+#define HID_USAGE_APPLE_VENDOR (0xFF00)          // Apple Vendor
+#define HID_USAGE_APPLE_VENDOR_TOP_CASE (0xFF)   // Apple Vendor Top Case (Fn/Globe lives here)
+
+/* Apple Vendor Top Case usages */
+#define HID_USAGE_APPLE_VENDOR_TOP_CASE_KEYBOARD_FN (0x03)

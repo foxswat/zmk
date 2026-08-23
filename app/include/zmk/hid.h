@@ -76,6 +76,7 @@
 #define ZMK_HID_REPORT_ID_LEDS 0x01
 #define ZMK_HID_REPORT_ID_CONSUMER 0x02
 #define ZMK_HID_REPORT_ID_MOUSE 0x03
+#define ZMK_HID_REPORT_ID_APPLE_FN 0x05
 
 #ifndef HID_ITEM_TAG_PUSH
 #define HID_ITEM_TAG_PUSH 0xA
@@ -182,6 +183,23 @@ static const uint8_t zmk_hid_report_desc[] = {
 #error "A proper consumer HID report usage range must be selected"
 #endif
     HID_REPORT_COUNT(CONFIG_ZMK_HID_CONSUMER_REPORT_SIZE),
+    HID_INPUT(ZMK_HID_MAIN_VAL_DATA | ZMK_HID_MAIN_VAL_ARRAY | ZMK_HID_MAIN_VAL_ABS),
+    HID_END_COLLECTION,
+
+    /* Apple Vendor Top Case collection, carrying the genuine keyboard_fn usage
+     * (usage page 0x00FF, usage 0x03) so macOS applies native Fn/Globe handling.
+     * Mirrors the collection Karabiner-Elements uses in its virtual keyboard. */
+    0x06, 0x00, 0xFF, /* Usage Page (Apple Vendor, 0xFF00) */
+    0x09, 0x01,       /* Usage (Top Case) */
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+    HID_REPORT_ID(ZMK_HID_REPORT_ID_APPLE_FN),
+    HID_USAGE_PAGE(0xFF), /* Apple Vendor Top Case */
+    HID_LOGICAL_MIN8(0x00),
+    HID_LOGICAL_MAX16(0xFF, 0x00),
+    HID_USAGE_MIN8(0x00),
+    HID_USAGE_MAX8(0xFF),
+    HID_REPORT_SIZE(0x10),
+    HID_REPORT_COUNT(0x01),
     HID_INPUT(ZMK_HID_MAIN_VAL_DATA | ZMK_HID_MAIN_VAL_ARRAY | ZMK_HID_MAIN_VAL_ABS),
     HID_END_COLLECTION,
 
@@ -311,6 +329,15 @@ struct zmk_hid_consumer_report {
     struct zmk_hid_consumer_report_body body;
 } __packed;
 
+struct zmk_hid_apple_fn_report_body {
+    uint16_t keys[1];
+} __packed;
+
+struct zmk_hid_apple_fn_report {
+    uint8_t report_id;
+    struct zmk_hid_apple_fn_report_body body;
+} __packed;
+
 #if IS_ENABLED(CONFIG_ZMK_POINTING)
 struct zmk_hid_mouse_report_body {
     zmk_mouse_button_flags_t buttons;
@@ -363,6 +390,11 @@ int zmk_hid_consumer_release(zmk_key_t key);
 void zmk_hid_consumer_clear(void);
 bool zmk_hid_consumer_is_pressed(zmk_key_t key);
 
+int zmk_hid_apple_fn_press(zmk_key_t key);
+int zmk_hid_apple_fn_release(zmk_key_t key);
+void zmk_hid_apple_fn_clear(void);
+bool zmk_hid_apple_fn_is_pressed(zmk_key_t key);
+
 int zmk_hid_press(uint32_t usage);
 int zmk_hid_release(uint32_t usage);
 bool zmk_hid_is_pressed(uint32_t usage);
@@ -382,6 +414,7 @@ void zmk_hid_mouse_clear(void);
 
 struct zmk_hid_keyboard_report *zmk_hid_get_keyboard_report(void);
 struct zmk_hid_consumer_report *zmk_hid_get_consumer_report(void);
+struct zmk_hid_apple_fn_report *zmk_hid_get_apple_fn_report(void);
 
 #if IS_ENABLED(CONFIG_ZMK_USB_BOOT)
 zmk_hid_boot_report_t *zmk_hid_get_boot_report();

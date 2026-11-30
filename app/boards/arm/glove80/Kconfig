@@ -6,3 +6,8 @@ config BOARD_ENABLE_DCDC
     select SOC_DCDC_NRF52X
     default y
     depends on (BOARD_GLOVE80_LH || BOARD_GLOVE80_RH)
+
+config ZMK_GLOVE80_T2_LED_PULSE
+    bool "Flash the Glove80 T2 LED on key press"
+    depends on BOARD_GLOVE80_LH || BOARD_GLOVE80_RH
+    depends on ZMK_RGB_UNDERGLOW

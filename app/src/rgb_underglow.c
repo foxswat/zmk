@@ -8,6 +8,7 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
 
 #include <math.h>
 #include <stdlib.h>
@@ -78,6 +79,17 @@ static struct led_rgb pixels[STRIP_NUM_PIXELS];
 static struct led_rgb status_pixels[STRIP_NUM_PIXELS];
 
 static struct rgb_underglow_state state;
+
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+// The middle key in the upper thumb row is LED 1 on both local strips.
+#define T2_LED_INDEX 1
+#define T2_KEY_POSITION (IS_ENABLED(CONFIG_BOARD_GLOVE80_LH) ? 53 : 56)
+#define T2_PULSE_DURATION_MS 180
+#define T2_PULSE_FRAME_MS 15
+
+static atomic_t t2_pulse_requested;
+static atomic_t t2_pulse_remaining_ms;
+#endif
 
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
 static const struct device *const ext_power = DEVICE_DT_GET(DT_INST(0, zmk_ext_power_generic));
@@ -197,6 +209,7 @@ static void zmk_led_write_pixels(void) {
     int bat0;
     int blend = 0;
     int reset_ext_power = 0;
+    int pulse_remaining_ms = 0;
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
     bat0 = zmk_battery_state_of_charge();
@@ -204,12 +217,16 @@ static void zmk_led_write_pixels(void) {
     bat0 = 100;
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+    pulse_remaining_ms = atomic_get(&t2_pulse_remaining_ms);
+#endif
+
     if (state.status_active) {
         blend = zmk_led_generate_status();
     }
 
     // fast path: no status indicators, battery level OK
-    if (blend == 0 && bat0 >= 20) {
+    if (blend == 0 && bat0 >= 20 && pulse_remaining_ms == 0) {
         led_strip_update_rgb(led_strip, pixels, STRIP_NUM_PIXELS);
         return;
     }
@@ -246,6 +263,16 @@ static void zmk_led_write_pixels(void) {
                 ((status_pixels[i].b * blend_l) >> 8) + ((pixels[i].b * blend_r) >> 8);
         }
     }
+
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+    if (bat0 >= 10 && pulse_remaining_ms > 0) {
+        struct led_rgb *led = &led_buffer[T2_LED_INDEX];
+        const int max_channel = CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * 255 / BRT_MAX;
+        led->r = MIN(max_channel, led->r + 24 * pulse_remaining_ms / T2_PULSE_DURATION_MS);
+        led->g = MIN(max_channel, led->g + 104 * pulse_remaining_ms / T2_PULSE_DURATION_MS);
+        led->b = MIN(max_channel, led->b + 156 * pulse_remaining_ms / T2_PULSE_DURATION_MS);
+    }
+#endif
 
     // battery below 20%, reduce LED brightness
     if (bat0 < 20) {
@@ -549,9 +576,13 @@ void zmk_rgb_set_ext_power(void) {
     }
     int desired_state = state.on || state.status_active;
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+    desired_state |= atomic_get(&t2_pulse_remaining_ms) > 0;
+#endif
+
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
     // force power off, when battery low (<10%)
-    if (state.on && !state.status_active) {
+    if (desired_state && !state.status_active) {
         if (zmk_battery_state_of_charge() < 10) {
             desired_state = false;
         }
@@ -571,6 +602,52 @@ void zmk_rgb_set_ext_power(void) {
     }
 #endif // CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER
 }
+
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+static void t2_pulse_update(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(t2_pulse_work, t2_pulse_update);
+
+static void t2_pulse_update(struct k_work *work) {
+    static int64_t pulse_until;
+    const int64_t now = k_uptime_get();
+
+    if (atomic_cas(&t2_pulse_requested, 1, 0)) {
+        pulse_until = now + T2_PULSE_DURATION_MS;
+    }
+
+    const int remaining_ms = MAX(0, pulse_until - now);
+    const bool was_active = atomic_set(&t2_pulse_remaining_ms, remaining_ms) > 0;
+    const bool active = remaining_ms > 0;
+
+    if (active && !was_active) {
+        zmk_rgb_set_ext_power();
+    }
+
+    zmk_led_write_pixels();
+
+    if (active) {
+        k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &t2_pulse_work,
+                                  K_MSEC(MIN(T2_PULSE_FRAME_MS, remaining_ms)));
+    } else if (was_active) {
+        zmk_rgb_set_ext_power();
+    }
+}
+
+void zmk_rgb_underglow_glove80_key_pressed(uint32_t position) {
+    if (position != T2_KEY_POSITION || !led_strip) {
+        return;
+    }
+
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
+    if (zmk_battery_state_of_charge() < 10) {
+        return;
+    }
+#endif
+
+    atomic_set(&t2_pulse_requested, 1);
+    k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &t2_pulse_work, K_NO_WAIT);
+}
+#endif
 
 int zmk_rgb_underglow_on(void) {
     if (!led_strip)

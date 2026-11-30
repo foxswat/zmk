@@ -735,6 +735,13 @@ void zmk_rgb_underglow_glove80_key_changed(uint32_t position, bool pressed) {
     }
 }
 
+void zmk_rgb_underglow_glove80_feedback(uint32_t position, enum glove80_feedback feedback) {
+    if (led_strip && reactive_led_has_power() &&
+        zmk_glove80_reactive_led_feedback(position, feedback)) {
+        k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
+    }
+}
+
 static int reactive_led_set_enabled(bool enabled) {
     zmk_glove80_reactive_led_set_enabled(enabled);
     k_work_reschedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);

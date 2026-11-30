@@ -40,7 +40,14 @@ static const struct behavior_parameter_metadata metadata = {
 static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
                                      struct zmk_behavior_binding_event event) {
     LOG_DBG("position %d keycode 0x%02X", event.position, binding->param1);
-    return raise_zmk_keycode_state_changed_from_encoded(binding->param1, true, event.timestamp);
+    struct zmk_keycode_state_changed keycode =
+        zmk_keycode_state_changed_from_encoded(binding->param1, true, event.timestamp);
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    keycode.has_position = true;
+    keycode.position = event.position;
+    keycode.source = event.source;
+#endif
+    return raise_zmk_keycode_state_changed(keycode);
 }
 
 static int on_keymap_binding_released(struct zmk_behavior_binding *binding,

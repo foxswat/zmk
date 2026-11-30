@@ -5,114 +5,285 @@
 
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
+#include <dt-bindings/zmk/keys.h>
 
 #include "glove80_reactive_led.h"
 #include "glove80_reactive_led_layout.h"
 
 #define T2_LED 1
-#define RIPPLE_RADIUS 380
-#define RIPPLE_TRAVEL_MS_PER_KEY 55
-#define RIPPLE_FADE_MS 105
+#define LEFT_T2_POSITION 53
+#define RIGHT_T2_POSITION 56
+#define ESCAPE_POSITION 34
+#define ENTER_POSITION 73
+#define RIPPLE_RADIUS 150
+#define RIPPLE_TRAVEL_MS_PER_KEY 48
+#define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
-#define BREATH_PERIOD_MS 1100
-#define MAX_RIPPLES 6
+#define ACCENT_DURATION_MS 105
+#define MAX_PULSES 8
+
+#define SHIFT_MODIFIERS (MOD_LSFT | MOD_RSFT)
+#define CTRL_MODIFIERS (MOD_LCTL | MOD_RCTL)
+#define ALT_MODIFIERS (MOD_LALT | MOD_RALT)
+#define GUI_MODIFIERS (MOD_LGUI | MOD_RGUI)
 
 BUILD_ASSERT(ARRAY_SIZE(glove80_reactive_led_layout) ==
              DT_PROP(DT_CHOSEN(zmk_underglow), chain_length));
 
-struct typing_ripple {
+// Esc contracts from the home row toward the left pinky. Enter travels from the
+// right thumb across Space to the closest bridge into the main keywell.
+static const uint8_t escape_path[] = {36, 35, ESCAPE_POSITION};
+static const uint8_t enter_path[] = {ENTER_POSITION, 74, 75, 76};
+
+struct feedback_pulse {
     int64_t started_at;
     uint8_t led;
+    enum glove80_feedback feedback;
 };
 
 struct reactive_key_state {
-    struct typing_ripple ripples[MAX_RIPPLES];
-    uint8_t ripple_count;
-    uint8_t next_ripple;
+    struct feedback_pulse pulses[MAX_PULSES];
+    uint8_t pulse_count;
+    uint8_t next_pulse;
     bool enabled;
-    bool voice_held;
-    int64_t voice_started_at;
+    bool physical_down[ARRAY_SIZE(glove80_reactive_led_layout)];
+    uint8_t held[ARRAY_SIZE(glove80_reactive_led_layout)];
 };
 
 struct reactive_pixel {
+    struct led_rgb color;
     uint8_t strength;
-    uint8_t distance_mix;
 };
 
 static struct k_spinlock key_state_lock;
 static struct reactive_key_state key_state = {.enabled = true};
 static struct reactive_pixel frame[ARRAY_SIZE(glove80_reactive_led_layout)];
 
+static const struct led_rgb palette[GLOVE80_FEEDBACK_COUNT] = {
+    [GLOVE80_FEEDBACK_ESCAPE] = {.r = 255, .g = 130, .b = 25},
+    [GLOVE80_FEEDBACK_ENTER] = {.r = 105, .g = 220, .b = 255},
+    [GLOVE80_FEEDBACK_CANCEL] = {.r = 255, .g = 130, .b = 25},
+    [GLOVE80_FEEDBACK_SHIFT_CHORD] = {.r = 12, .g = 205, .b = 245},
+    [GLOVE80_FEEDBACK_CTRL_CHORD] = {.r = 55, .g = 118, .b = 255},
+    [GLOVE80_FEEDBACK_ALT_CHORD] = {.r = 165, .g = 72, .b = 255},
+    [GLOVE80_FEEDBACK_GUI_CHORD] = {.r = 155, .g = 195, .b = 245},
+    [GLOVE80_FEEDBACK_VOICE_HELD] = {.r = 8, .g = 210, .b = 113},
+};
+
+static int led_at_position(uint32_t position) {
+    for (size_t led = 0; led < ARRAY_SIZE(glove80_reactive_led_layout); led++) {
+        if (position == glove80_reactive_led_layout[led].position) {
+            return led;
+        }
+    }
+    return -1;
+}
+
+static bool position_waits_for_keycode(uint32_t position) {
+    // The Base layout's mod-taps, Lower key, and the two FreeFlow keys.
+    return position == 22 || position == ESCAPE_POSITION ||
+           (position >= 52 && position <= 57 && position != 54) ||
+           (position >= 69 && position <= ENTER_POSITION + 1);
+}
+
+enum glove80_feedback zmk_glove80_feedback_classify(uint32_t position, uint32_t keycode,
+                                                    uint8_t modifiers) {
+    switch (keycode) {
+    case LSHFT:
+    case RSHFT:
+        return GLOVE80_FEEDBACK_SHIFT_HELD;
+    case LCTRL:
+    case RCTRL:
+        return GLOVE80_FEEDBACK_CTRL_HELD;
+    case LALT:
+    case RALT:
+        return GLOVE80_FEEDBACK_ALT_HELD;
+    case LGUI:
+    case RGUI:
+        return GLOVE80_FEEDBACK_GUI_HELD;
+    case GLOBE:
+        return position == LEFT_T2_POSITION || position == RIGHT_T2_POSITION
+                   ? GLOVE80_FEEDBACK_VOICE_HELD
+                   : GLOVE80_FEEDBACK_NONE;
+    case ESC:
+        return GLOVE80_FEEDBACK_ESCAPE;
+    case RET:
+    case KP_ENTER:
+        return GLOVE80_FEEDBACK_ENTER;
+    case C:
+        if (modifiers && !(modifiers & ~CTRL_MODIFIERS)) {
+            return GLOVE80_FEEDBACK_CANCEL;
+        }
+        break;
+    case LEFT:
+    case RIGHT:
+    case UP:
+    case DOWN:
+        if (modifiers & SHIFT_MODIFIERS) {
+            return GLOVE80_FEEDBACK_SHIFT_CHORD;
+        }
+        break;
+    }
+
+    if (modifiers & CTRL_MODIFIERS) {
+        return GLOVE80_FEEDBACK_CTRL_CHORD;
+    }
+    if (modifiers & SHIFT_MODIFIERS) {
+        return GLOVE80_FEEDBACK_SHIFT_CHORD;
+    }
+    if (modifiers & ALT_MODIFIERS) {
+        return GLOVE80_FEEDBACK_ALT_CHORD;
+    }
+    if (modifiers & GUI_MODIFIERS) {
+        return GLOVE80_FEEDBACK_GUI_CHORD;
+    }
+    return position_waits_for_keycode(position) ? GLOVE80_FEEDBACK_TYPING : GLOVE80_FEEDBACK_NONE;
+}
+
+static void add_pulse(uint8_t led, enum glove80_feedback feedback, int64_t now) {
+    key_state.pulses[key_state.next_pulse] =
+        (struct feedback_pulse){.led = led, .feedback = feedback, .started_at = now};
+    key_state.next_pulse = (key_state.next_pulse + 1) % MAX_PULSES;
+    key_state.pulse_count = MIN(key_state.pulse_count + 1, MAX_PULSES);
+}
+
 bool zmk_glove80_reactive_led_is_enabled(void) {
-    k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
+    const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
     const bool enabled = key_state.enabled;
     k_spin_unlock(&key_state_lock, lock);
     return enabled;
 }
 
 void zmk_glove80_reactive_led_set_enabled(bool enabled) {
-    k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
+    const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
     key_state.enabled = enabled;
     if (!enabled) {
-        key_state.ripple_count = 0;
-        key_state.next_ripple = 0;
+        key_state.pulse_count = 0;
+        key_state.next_pulse = 0;
     }
     k_spin_unlock(&key_state_lock, lock);
 }
 
 bool zmk_glove80_reactive_led_key_changed(uint32_t position, bool pressed) {
-    if (!pressed && position != glove80_reactive_led_layout[T2_LED].position) {
+    const int led = led_at_position(position);
+    if (led < 0) {
         return false;
     }
 
-    for (uint8_t led = 0; led < ARRAY_SIZE(glove80_reactive_led_layout); led++) {
-        if (position != glove80_reactive_led_layout[led].position) {
-            continue;
-        }
-
-        const int64_t now = k_uptime_get();
-        k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
-        if (led == T2_LED) {
-            key_state.voice_held = pressed;
-            key_state.voice_started_at = now;
-        } else if (key_state.enabled) {
-            key_state.ripples[key_state.next_ripple] =
-                (struct typing_ripple){.led = led, .started_at = now};
-            key_state.next_ripple = (key_state.next_ripple + 1) % MAX_RIPPLES;
-            key_state.ripple_count = MIN(key_state.ripple_count + 1, MAX_RIPPLES);
-        }
-        const bool enabled = key_state.enabled;
-        k_spin_unlock(&key_state_lock, lock);
-        return enabled;
+    const int64_t now = k_uptime_get();
+    const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
+    key_state.physical_down[led] = pressed;
+    bool update = false;
+    if (!pressed) {
+        // This also clears a right-side held light if a split message was lost.
+        update = key_state.enabled && key_state.held[led] != GLOVE80_FEEDBACK_NONE;
+        key_state.held[led] = GLOVE80_FEEDBACK_NONE;
+    } else if (key_state.enabled && !position_waits_for_keycode(position)) {
+        add_pulse(led, GLOVE80_FEEDBACK_TYPING, now);
+        update = true;
     }
-    return false;
+    k_spin_unlock(&key_state_lock, lock);
+    return update;
 }
 
-static void render_ripple(const struct typing_ripple *ripple, int elapsed_ms) {
-    const int origin_x = glove80_reactive_led_layout[ripple->led].x;
-    const int origin_y = glove80_reactive_led_layout[ripple->led].y;
+bool zmk_glove80_reactive_led_feedback(uint32_t position, enum glove80_feedback feedback) {
+    const int led = led_at_position(position);
+    if (led < 0 || feedback <= GLOVE80_FEEDBACK_NONE || feedback >= GLOVE80_FEEDBACK_COUNT) {
+        return false;
+    }
 
-    for (uint8_t led = 0; led < ARRAY_SIZE(frame); led++) {
+    const int64_t now = k_uptime_get();
+    const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
+    bool update = false;
+    if (feedback >= GLOVE80_FEEDBACK_SHIFT_HELD) {
+        // A delayed split feedback message must not relight an already released key.
+        if (key_state.physical_down[led]) {
+            key_state.held[led] = feedback;
+            update = key_state.enabled;
+        }
+    } else if (key_state.enabled) {
+        add_pulse(led, feedback, now);
+        update = true;
+    }
+    k_spin_unlock(&key_state_lock, lock);
+    return update;
+}
+
+static void paint(int led, struct led_rgb color, int strength) {
+    if (led >= 0 && strength > frame[led].strength) {
+        frame[led] = (struct reactive_pixel){.color = color, .strength = strength};
+    }
+}
+
+static void render_typing(const struct feedback_pulse *pulse, int elapsed_ms) {
+    const int x = glove80_reactive_led_layout[pulse->led].x;
+    const int y = glove80_reactive_led_layout[pulse->led].y;
+
+    for (size_t led = 0; led < ARRAY_SIZE(frame); led++) {
         if (led == T2_LED) {
             continue;
         }
 
-        const int dx = abs(glove80_reactive_led_layout[led].x - origin_x);
-        const int dy = abs(glove80_reactive_led_layout[led].y - origin_y);
-        // Approximate the radial distance without floating-point work in each frame.
+        const int dx = abs(glove80_reactive_led_layout[led].x - x);
+        const int dy = abs(glove80_reactive_led_layout[led].y - y);
         const int distance = MAX(dx, dy) + 3 * MIN(dx, dy) / 8;
         const int age_ms = elapsed_ms - distance * RIPPLE_TRAVEL_MS_PER_KEY / 100;
         if (distance > RIPPLE_RADIUS || age_ms < 0 || age_ms >= RIPPLE_FADE_MS) {
             continue;
         }
 
-        const int peak = 235 - distance * 105 / RIPPLE_RADIUS;
-        const int strength = peak * (RIPPLE_FADE_MS - age_ms) / RIPPLE_FADE_MS;
-        if (strength > frame[led].strength) {
-            frame[led].strength = strength;
-            frame[led].distance_mix = distance * 255 / RIPPLE_RADIUS;
-        }
+        const int peak = 135 - distance * 60 / RIPPLE_RADIUS;
+        const struct led_rgb color = {.r = 12 + distance * 88 / RIPPLE_RADIUS,
+                                      .g = 135 - distance * 68 / RIPPLE_RADIUS,
+                                      .b = 192};
+        paint(led, color, peak * (RIPPLE_FADE_MS - age_ms) / RIPPLE_FADE_MS);
     }
+}
+
+static void render_path(const uint8_t *path, size_t count, int elapsed_ms, int interval_ms,
+                        bool outward, struct led_rgb color) {
+    for (size_t i = 0; i < count; i++) {
+        const int age_ms = elapsed_ms - (int)i * interval_ms;
+        if (age_ms < 0 || age_ms >= ACCENT_DURATION_MS) {
+            continue;
+        }
+
+        const int distance = outward ? (int)i : (int)(count - i - 1);
+        const int peak = 235 - distance * 43;
+        paint(led_at_position(path[i]), color,
+              peak * (ACCENT_DURATION_MS - age_ms) / ACCENT_DURATION_MS);
+    }
+}
+
+static bool render_pulse(const struct feedback_pulse *pulse, int64_t elapsed_ms) {
+    if (elapsed_ms < 0) {
+        return true;
+    }
+
+    const uint8_t position = glove80_reactive_led_layout[pulse->led].position;
+    const struct led_rgb color = palette[pulse->feedback];
+    if (pulse->feedback == GLOVE80_FEEDBACK_TYPING) {
+        if (elapsed_ms >= RIPPLE_DURATION_MS) {
+            return false;
+        }
+        render_typing(pulse, elapsed_ms);
+    } else if (pulse->feedback == GLOVE80_FEEDBACK_ESCAPE && position == ESCAPE_POSITION) {
+        if (elapsed_ms >= ACCENT_DURATION_MS + 2 * 26) {
+            return false;
+        }
+        render_path(escape_path, ARRAY_SIZE(escape_path), elapsed_ms, 26, false, color);
+    } else if (pulse->feedback == GLOVE80_FEEDBACK_ENTER && position == ENTER_POSITION) {
+        if (elapsed_ms >= ACCENT_DURATION_MS + 3 * 22) {
+            return false;
+        }
+        render_path(enter_path, ARRAY_SIZE(enter_path), elapsed_ms, 22, true, color);
+    } else {
+        if (elapsed_ms >= ACCENT_DURATION_MS) {
+            return false;
+        }
+        paint(pulse->led, color, 225 * (ACCENT_DURATION_MS - (int)elapsed_ms) / ACCENT_DURATION_MS);
+    }
+    return true;
 }
 
 bool zmk_glove80_reactive_led_render(int64_t now) {
@@ -124,42 +295,41 @@ bool zmk_glove80_reactive_led_render(int64_t now) {
     if (!snapshot.enabled) {
         return false;
     }
-    bool active = snapshot.voice_held;
-    for (uint8_t i = 0; i < snapshot.ripple_count; i++) {
-        const int64_t elapsed_ms = now - snapshot.ripples[i].started_at;
-        if (elapsed_ms >= 0 && elapsed_ms < RIPPLE_DURATION_MS) {
-            render_ripple(&snapshot.ripples[i], elapsed_ms);
-            active = true;
-        }
+
+    bool active = false;
+    for (uint8_t i = 0; i < snapshot.pulse_count; i++) {
+        active |= render_pulse(&snapshot.pulses[i], now - snapshot.pulses[i].started_at);
     }
 
-    if (snapshot.voice_held) {
-        const int phase = MAX(0, now - snapshot.voice_started_at) % BREATH_PERIOD_MS;
-        const int half_period = BREATH_PERIOD_MS / 2;
-        const int crest = abs(phase - half_period);
-        // Start at full intensity and keep a visible floor until key-up.
-        frame[T2_LED].strength = 95 + 160 * crest * crest / (half_period * half_period);
+    for (size_t led = 0; led < ARRAY_SIZE(frame); led++) {
+        const enum glove80_feedback held = snapshot.held[led];
+        if (held == GLOVE80_FEEDBACK_NONE) {
+            continue;
+        }
+
+        // Held indicators own their LEDs so typing does not make them flicker.
+        const bool voice = held == GLOVE80_FEEDBACK_VOICE_HELD;
+        const enum glove80_feedback color =
+            voice ? held : held - GLOVE80_FEEDBACK_SHIFT_HELD + GLOVE80_FEEDBACK_SHIFT_CHORD;
+        frame[led] = (struct reactive_pixel){.color = palette[color], .strength = voice ? 220 : 115};
+        active = true;
     }
     return active;
 }
 
-static uint8_t blend_channel(uint8_t base, uint8_t target, uint8_t strength) {
-    return (base * (255 - strength) + target * strength) / 255;
+static uint8_t blend_channel(uint8_t base, uint8_t target, uint8_t strength, uint8_t max_channel) {
+    return (base * (255 - strength) + target * max_channel / 255 * strength) / 255;
 }
 
 void zmk_glove80_reactive_led_blend(struct led_rgb *pixels, uint8_t max_channel) {
-    for (uint8_t led = 0; led < ARRAY_SIZE(frame); led++) {
+    for (size_t led = 0; led < ARRAY_SIZE(frame); led++) {
         const struct reactive_pixel pixel = frame[led];
         if (pixel.strength == 0) {
             continue;
         }
 
-        // Cyan at the point of impact, violet at the outer edge, mint for voice.
-        const int red = led == T2_LED ? 8 : 12 + pixel.distance_mix * 108 / 255;
-        const int green = led == T2_LED ? 210 : 135 - pixel.distance_mix * 92 / 255;
-        const int blue = led == T2_LED ? 113 : 192 + pixel.distance_mix * 32 / 255;
-        pixels[led].r = blend_channel(pixels[led].r, red * max_channel / 255, pixel.strength);
-        pixels[led].g = blend_channel(pixels[led].g, green * max_channel / 255, pixel.strength);
-        pixels[led].b = blend_channel(pixels[led].b, blue * max_channel / 255, pixel.strength);
+        pixels[led].r = blend_channel(pixels[led].r, pixel.color.r, pixel.strength, max_channel);
+        pixels[led].g = blend_channel(pixels[led].g, pixel.color.g, pixel.strength, max_channel);
+        pixels[led].b = blend_channel(pixels[led].b, pixel.color.b, pixel.strength, max_channel);
     }
 }

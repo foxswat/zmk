@@ -17,6 +17,11 @@ struct zmk_keycode_state_changed {
     uint8_t explicit_modifiers;
     bool state;
     int64_t timestamp;
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    bool has_position;
+    uint32_t position;
+    uint8_t source;
+#endif
 };
 
 ZMK_EVENT_DECLARE(zmk_keycode_state_changed);

@@ -14,6 +14,10 @@
 #include <zmk/rgb_underglow.h>
 #include <zmk/keymap.h>
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+#include <zmk/glove80_feedback.h>
+#endif
+
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
@@ -244,6 +248,11 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
                                                               .b = binding->param2 & 0xFF});
     case RGB_STATUS_CMD:
         return zmk_rgb_underglow_status();
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    case RGB_GLOVE80_FEEDBACK_CMD:
+        zmk_rgb_underglow_glove80_feedback(event.position, binding->param2);
+        return ZMK_BEHAVIOR_OPAQUE;
+#endif
     }
 
     return -ENOTSUP;

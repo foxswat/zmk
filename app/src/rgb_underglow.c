@@ -267,10 +267,12 @@ static void zmk_led_write_pixels(void) {
 #if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
     if (bat0 >= 10 && pulse_remaining_ms > 0) {
         struct led_rgb *led = &led_buffer[T2_LED_INDEX];
-        const int max_channel = CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * 255 / BRT_MAX;
-        led->r = MIN(max_channel, led->r + 24 * pulse_remaining_ms / T2_PULSE_DURATION_MS);
-        led->g = MIN(max_channel, led->g + 104 * pulse_remaining_ms / T2_PULSE_DURATION_MS);
-        led->b = MIN(max_channel, led->b + 156 * pulse_remaining_ms / T2_PULSE_DURATION_MS);
+        const int max = CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * 255 / BRT_MAX;
+        const int base_ms = T2_PULSE_DURATION_MS - pulse_remaining_ms;
+        // Blend toward cyan so the pulse is also visible on a bright white background.
+        led->r = (led->r * base_ms + (max / 8) * pulse_remaining_ms) / T2_PULSE_DURATION_MS;
+        led->g = (led->g * base_ms + (max / 2) * pulse_remaining_ms) / T2_PULSE_DURATION_MS;
+        led->b = (led->b * base_ms + (max * 3 / 4) * pulse_remaining_ms) / T2_PULSE_DURATION_MS;
     }
 #endif
 
@@ -605,7 +607,7 @@ void zmk_rgb_set_ext_power(void) {
 
 #if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
 static void t2_pulse_update(struct k_work *work);
-K_WORK_DELAYABLE_DEFINE(t2_pulse_work, t2_pulse_update);
+static K_WORK_DELAYABLE_DEFINE(t2_pulse_work, t2_pulse_update);
 
 static void t2_pulse_update(struct k_work *work) {
     static int64_t pulse_until;
@@ -725,8 +727,13 @@ static void zmk_rgb_underglow_status_update(struct k_timer *timer) {
         state.status_active = false;
         k_timer_stop(&underglow_status_update_timer);
     }
-    if (!k_work_is_pending(&underglow_write_work))
+    if (!k_work_is_pending(&underglow_write_work)) {
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+        k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &underglow_write_work);
+#else
         k_work_submit(&underglow_write_work);
+#endif
+    }
 }
 
 static void zmk_led_write_pixels_work(struct k_work *work) {
@@ -745,7 +752,9 @@ int zmk_rgb_underglow_status(void) {
         }
     }
     state.status_active = true;
+#if !IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
     zmk_led_write_pixels();
+#endif
     zmk_rgb_set_ext_power();
 
     k_timer_start(&underglow_status_update_timer, K_NO_WAIT, K_MSEC(25));

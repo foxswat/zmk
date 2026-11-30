@@ -505,14 +505,31 @@ K_TIMER_DEFINE(underglow_tick, zmk_rgb_underglow_tick_handler, NULL);
 #if IS_ENABLED(CONFIG_SETTINGS)
 static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
     const char *next;
-    int rc;
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    // The old setting controlled ambient RGB, not the reactive lighting mode.
+    if (settings_name_steq(name, "reactive_enabled", &next) && !next) {
+        bool enabled;
+        if (len != sizeof(enabled)) {
+            return -EINVAL;
+        }
+        const int rc = read_cb(cb_arg, &enabled, sizeof(enabled));
+        if (rc == sizeof(enabled)) {
+            zmk_glove80_reactive_led_set_enabled(enabled);
+            return 0;
+        }
+        return rc < 0 ? rc : -EINVAL;
+    }
+    if (settings_name_steq(name, "state", &next) && !next) {
+        return 0;
+    }
+#else
     if (settings_name_steq(name, "state", &next) && !next) {
         if (len != sizeof(state)) {
             return -EINVAL;
         }
 
-        rc = read_cb(cb_arg, &state, sizeof(state));
+        const int rc = read_cb(cb_arg, &state, sizeof(state));
         if (rc >= 0) {
             if (state.on) {
                 k_timer_start(&underglow_tick, K_NO_WAIT, K_MSEC(50));
@@ -523,6 +540,7 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
 
         return rc;
     }
+#endif
 
     return -ENOENT;
 }
@@ -530,7 +548,12 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
 SETTINGS_STATIC_HANDLER_DEFINE(rgb_underglow, "rgb/underglow", NULL, rgb_settings_set, NULL, NULL);
 
 static void zmk_rgb_underglow_save_state_work(struct k_work *_work) {
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    const bool enabled = zmk_glove80_reactive_led_is_enabled();
+    settings_save_one("rgb/underglow/reactive_enabled", &enabled, sizeof(enabled));
+#else
     settings_save_one("rgb/underglow/state", &state, sizeof(state));
+#endif
 }
 
 static struct k_work_delayable underglow_save_work;
@@ -555,14 +578,15 @@ static int zmk_rgb_underglow_init(void) {
         animation_speed : CONFIG_ZMK_RGB_UNDERGLOW_SPD_START,
         current_effect : CONFIG_ZMK_RGB_UNDERGLOW_EFF_START,
         animation_step : 0,
-        on : IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_ON_START)
+        on : !IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED) &&
+             IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_ON_START)
     };
 
 #if IS_ENABLED(CONFIG_SETTINGS)
     k_work_init_delayable(&underglow_save_work, zmk_rgb_underglow_save_state_work);
 #endif
 
-#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_AUTO_OFF_USB)
+#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_AUTO_OFF_USB) && !IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
     state.on = zmk_usb_is_powered();
 #endif
 
@@ -586,7 +610,11 @@ int zmk_rgb_underglow_get_state(bool *on_off) {
     if (!led_strip)
         return -ENODEV;
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    *on_off = zmk_glove80_reactive_led_is_enabled();
+#else
     *on_off = state.on;
+#endif
     return 0;
 }
 
@@ -706,12 +734,21 @@ void zmk_rgb_underglow_glove80_key_changed(uint32_t position, bool pressed) {
         k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
     }
 }
+
+static int reactive_led_set_enabled(bool enabled) {
+    zmk_glove80_reactive_led_set_enabled(enabled);
+    k_work_reschedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
+    return zmk_rgb_underglow_save_state();
+}
 #endif
 
 int zmk_rgb_underglow_on(void) {
     if (!led_strip)
         return -ENODEV;
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    return reactive_led_set_enabled(true);
+#else
     state.on = true;
     zmk_rgb_set_ext_power();
 
@@ -719,8 +756,10 @@ int zmk_rgb_underglow_on(void) {
     k_timer_start(&underglow_tick, K_NO_WAIT, K_MSEC(25));
 
     return zmk_rgb_underglow_save_state();
+#endif
 }
 
+#if !IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
 static void zmk_rgb_underglow_off_handler(struct k_work *work) {
     for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
         pixels[i] = (struct led_rgb){r : 0, g : 0, b : 0};
@@ -730,11 +769,15 @@ static void zmk_rgb_underglow_off_handler(struct k_work *work) {
 }
 
 K_WORK_DEFINE(underglow_off_work, zmk_rgb_underglow_off_handler);
+#endif
 
 int zmk_rgb_underglow_off(void) {
     if (!led_strip)
         return -ENODEV;
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    return reactive_led_set_enabled(false);
+#else
     k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &underglow_off_work);
 
     k_timer_stop(&underglow_tick);
@@ -742,6 +785,7 @@ int zmk_rgb_underglow_off(void) {
     zmk_rgb_set_ext_power();
 
     return zmk_rgb_underglow_save_state();
+#endif
 }
 
 int zmk_rgb_underglow_calc_effect(int direction) {
@@ -767,7 +811,12 @@ int zmk_rgb_underglow_cycle_effect(int direction) {
 }
 
 int zmk_rgb_underglow_toggle(void) {
-    return state.on ? zmk_rgb_underglow_off() : zmk_rgb_underglow_on();
+    bool enabled;
+    const int ret = zmk_rgb_underglow_get_state(&enabled);
+    if (ret < 0) {
+        return ret;
+    }
+    return enabled ? zmk_rgb_underglow_off() : zmk_rgb_underglow_on();
 }
 
 static void zmk_led_write_pixels_work(struct k_work *work);
@@ -905,6 +954,7 @@ int zmk_rgb_underglow_change_spd(int direction) {
     return zmk_rgb_underglow_save_state();
 }
 
+#if !IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_AUTO_OFF_IDLE) ||                                          \
     IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_AUTO_OFF_USB)
 struct rgb_underglow_sleep_state {
@@ -963,6 +1013,7 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_activity_state_changed);
 
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_AUTO_OFF_USB)
 ZMK_SUBSCRIPTION(rgb_underglow, zmk_usb_conn_state_changed);
+#endif
 #endif
 
 SYS_INIT(zmk_rgb_underglow_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

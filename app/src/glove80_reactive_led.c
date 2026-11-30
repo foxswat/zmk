@@ -29,6 +29,7 @@ struct reactive_key_state {
     struct typing_ripple ripples[MAX_RIPPLES];
     uint8_t ripple_count;
     uint8_t next_ripple;
+    bool enabled;
     bool voice_held;
     int64_t voice_started_at;
 };
@@ -39,8 +40,25 @@ struct reactive_pixel {
 };
 
 static struct k_spinlock key_state_lock;
-static struct reactive_key_state key_state;
+static struct reactive_key_state key_state = {.enabled = true};
 static struct reactive_pixel frame[ARRAY_SIZE(glove80_reactive_led_layout)];
+
+bool zmk_glove80_reactive_led_is_enabled(void) {
+    k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
+    const bool enabled = key_state.enabled;
+    k_spin_unlock(&key_state_lock, lock);
+    return enabled;
+}
+
+void zmk_glove80_reactive_led_set_enabled(bool enabled) {
+    k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
+    key_state.enabled = enabled;
+    if (!enabled) {
+        key_state.ripple_count = 0;
+        key_state.next_ripple = 0;
+    }
+    k_spin_unlock(&key_state_lock, lock);
+}
 
 bool zmk_glove80_reactive_led_key_changed(uint32_t position, bool pressed) {
     if (!pressed && position != glove80_reactive_led_layout[T2_LED].position) {
@@ -57,14 +75,15 @@ bool zmk_glove80_reactive_led_key_changed(uint32_t position, bool pressed) {
         if (led == T2_LED) {
             key_state.voice_held = pressed;
             key_state.voice_started_at = now;
-        } else {
+        } else if (key_state.enabled) {
             key_state.ripples[key_state.next_ripple] =
                 (struct typing_ripple){.led = led, .started_at = now};
             key_state.next_ripple = (key_state.next_ripple + 1) % MAX_RIPPLES;
             key_state.ripple_count = MIN(key_state.ripple_count + 1, MAX_RIPPLES);
         }
+        const bool enabled = key_state.enabled;
         k_spin_unlock(&key_state_lock, lock);
-        return true;
+        return enabled;
     }
     return false;
 }
@@ -102,6 +121,9 @@ bool zmk_glove80_reactive_led_render(int64_t now) {
     k_spin_unlock(&key_state_lock, lock);
 
     memset(frame, 0, sizeof(frame));
+    if (!snapshot.enabled) {
+        return false;
+    }
     bool active = snapshot.voice_held;
     for (uint8_t i = 0; i < snapshot.ripple_count; i++) {
         const int64_t elapsed_ms = now - snapshot.ripples[i].started_at;

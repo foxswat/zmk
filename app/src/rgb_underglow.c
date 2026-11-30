@@ -100,6 +100,7 @@ static atomic_t t2_pulse_remaining_ms;
 
 #if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
 #define REACTIVE_LED_FRAME_MS 16
+#define REACTIVE_LED_HELD_CHECK_MS 500
 static atomic_t reactive_led_active;
 #endif
 
@@ -711,7 +712,9 @@ static bool reactive_led_has_power(void) {
 }
 
 static void reactive_led_update(struct k_work *work) {
-    const bool active = reactive_led_has_power() && zmk_glove80_reactive_led_render(k_uptime_get());
+    bool animating = false;
+    const bool active =
+        reactive_led_has_power() && zmk_glove80_reactive_led_render(k_uptime_get(), &animating);
     const bool was_active = atomic_set(&reactive_led_active, active) != 0;
 
     if (active && !was_active) {
@@ -721,8 +724,9 @@ static void reactive_led_update(struct k_work *work) {
         zmk_led_write_pixels();
     }
     if (active) {
+        const int delay_ms = animating ? REACTIVE_LED_FRAME_MS : REACTIVE_LED_HELD_CHECK_MS;
         k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work,
-                                  K_MSEC(REACTIVE_LED_FRAME_MS));
+                                  K_MSEC(delay_ms));
     } else if (was_active) {
         zmk_rgb_set_ext_power();
     }
@@ -731,14 +735,14 @@ static void reactive_led_update(struct k_work *work) {
 void zmk_rgb_underglow_glove80_key_changed(uint32_t position, bool pressed) {
     if (led_strip && (!pressed || reactive_led_has_power()) &&
         zmk_glove80_reactive_led_key_changed(position, pressed)) {
-        k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
+        k_work_reschedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
     }
 }
 
 void zmk_rgb_underglow_glove80_feedback(uint32_t position, enum glove80_feedback feedback) {
     if (led_strip && reactive_led_has_power() &&
         zmk_glove80_reactive_led_feedback(position, feedback)) {
-        k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
+        k_work_reschedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
     }
 }
 

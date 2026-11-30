@@ -42,6 +42,13 @@ static int on_key_repeat_binding_pressed(struct zmk_behavior_binding *binding,
     memcpy(&data->current_keycode_pressed, &data->last_keycode_pressed,
            sizeof(struct zmk_keycode_state_changed));
     data->current_keycode_pressed.timestamp = k_uptime_get();
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    data->current_keycode_pressed.has_position = true;
+    data->current_keycode_pressed.position = event.position;
+#if IS_ENABLED(CONFIG_ZMK_SPLIT)
+    data->current_keycode_pressed.source = event.source;
+#endif
+#endif
 
     raise_zmk_keycode_state_changed(data->current_keycode_pressed);
 

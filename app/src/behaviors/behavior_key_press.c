@@ -45,7 +45,9 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
 #if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
     keycode.has_position = true;
     keycode.position = event.position;
+#if IS_ENABLED(CONFIG_ZMK_SPLIT)
     keycode.source = event.source;
+#endif
 #endif
     return raise_zmk_keycode_state_changed(keycode);
 }

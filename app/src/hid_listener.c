@@ -60,6 +60,7 @@ static void show_glove80_feedback(const struct zmk_keycode_state_changed *ev) {
         return;
     }
 
+    // Show held modifiers that reach the report. Encoded punctuation remains a typing pulse.
     const uint8_t modifiers = zmk_hid_get_explicit_mods() &
                               zmk_hid_get_keyboard_report()->body.modifiers;
     const enum glove80_feedback feedback = zmk_glove80_feedback_classify(

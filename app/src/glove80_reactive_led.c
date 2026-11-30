@@ -147,6 +147,22 @@ static void add_pulse(uint8_t led, enum glove80_feedback feedback, int64_t now) 
     key_state.pulse_count = MIN(key_state.pulse_count + 1, MAX_PULSES);
 }
 
+static void resolve_pulse(uint8_t led, enum glove80_feedback feedback, int64_t now) {
+    if (feedback != GLOVE80_FEEDBACK_TYPING) {
+        for (int i = 0; i < key_state.pulse_count; i++) {
+            const int index = (key_state.next_pulse + MAX_PULSES - 1 - i) % MAX_PULSES;
+            struct feedback_pulse *pulse = &key_state.pulses[index];
+            if (pulse->led == led && pulse->feedback == GLOVE80_FEEDBACK_TYPING &&
+                now - pulse->started_at < RIPPLE_DURATION_MS) {
+                pulse->feedback = feedback;
+                pulse->started_at = now;
+                return;
+            }
+        }
+    }
+    add_pulse(led, feedback, now);
+}
+
 bool zmk_glove80_reactive_led_is_enabled(void) {
     const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
     const bool enabled = key_state.enabled;
@@ -202,7 +218,7 @@ bool zmk_glove80_reactive_led_feedback(uint32_t position, enum glove80_feedback 
             update = key_state.enabled;
         }
     } else if (key_state.enabled) {
-        add_pulse(led, feedback, now);
+        resolve_pulse(led, feedback, now);
         update = true;
     }
     k_spin_unlock(&key_state_lock, lock);
@@ -286,21 +302,22 @@ static bool render_pulse(const struct feedback_pulse *pulse, int64_t elapsed_ms)
     return true;
 }
 
-bool zmk_glove80_reactive_led_render(int64_t now) {
+bool zmk_glove80_reactive_led_render(int64_t now, bool *animating) {
     const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
     const struct reactive_key_state snapshot = key_state;
     k_spin_unlock(&key_state_lock, lock);
 
     memset(frame, 0, sizeof(frame));
+    *animating = false;
     if (!snapshot.enabled) {
         return false;
     }
 
-    bool active = false;
     for (uint8_t i = 0; i < snapshot.pulse_count; i++) {
-        active |= render_pulse(&snapshot.pulses[i], now - snapshot.pulses[i].started_at);
+        *animating |= render_pulse(&snapshot.pulses[i], now - snapshot.pulses[i].started_at);
     }
 
+    bool active = *animating;
     for (size_t led = 0; led < ARRAY_SIZE(frame); led++) {
         const enum glove80_feedback held = snapshot.held[led];
         if (held == GLOVE80_FEEDBACK_NONE) {

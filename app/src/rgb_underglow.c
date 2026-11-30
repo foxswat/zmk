@@ -33,6 +33,13 @@
 #include <zmk/events/usb_conn_state_changed.h>
 #include <zmk/workqueue.h>
 
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+#include "glove80_reactive_led.h"
+#endif
+
+#define GLOVE80_KEY_LIGHTING_ENABLED                                                               \
+    (IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE) || IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED))
+
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
 #include <zmk/split/central.h>
 #endif
@@ -90,6 +97,21 @@ static struct rgb_underglow_state state;
 static atomic_t t2_pulse_requested;
 static atomic_t t2_pulse_remaining_ms;
 #endif
+
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+#define REACTIVE_LED_FRAME_MS 16
+static atomic_t reactive_led_active;
+#endif
+
+static bool glove80_key_lighting_active(void) {
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+    return atomic_get(&reactive_led_active) != 0;
+#elif IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+    return atomic_get(&t2_pulse_remaining_ms) > 0;
+#else
+    return false;
+#endif
+}
 
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
 static const struct device *const ext_power = DEVICE_DT_GET(DT_INST(0, zmk_ext_power_generic));
@@ -209,7 +231,7 @@ static void zmk_led_write_pixels(void) {
     int bat0;
     int blend = 0;
     int reset_ext_power = 0;
-    int pulse_remaining_ms = 0;
+    const bool key_lighting_active = glove80_key_lighting_active();
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
     bat0 = zmk_battery_state_of_charge();
@@ -217,16 +239,12 @@ static void zmk_led_write_pixels(void) {
     bat0 = 100;
 #endif
 
-#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
-    pulse_remaining_ms = atomic_get(&t2_pulse_remaining_ms);
-#endif
-
     if (state.status_active) {
         blend = zmk_led_generate_status();
     }
 
     // fast path: no status indicators, battery level OK
-    if (blend == 0 && bat0 >= 20 && pulse_remaining_ms == 0) {
+    if (blend == 0 && bat0 >= 20 && !key_lighting_active) {
         led_strip_update_rgb(led_strip, pixels, STRIP_NUM_PIXELS);
         return;
     }
@@ -264,15 +282,20 @@ static void zmk_led_write_pixels(void) {
         }
     }
 
-#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
-    if (bat0 >= 10 && pulse_remaining_ms > 0) {
-        struct led_rgb *led = &led_buffer[T2_LED_INDEX];
+#if GLOVE80_KEY_LIGHTING_ENABLED
+    if (bat0 >= 10 && key_lighting_active) {
         const int max = CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * 255 / BRT_MAX;
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+        zmk_glove80_reactive_led_blend(led_buffer, max);
+#else
+        const int pulse_remaining_ms = atomic_get(&t2_pulse_remaining_ms);
         const int base_ms = T2_PULSE_DURATION_MS - pulse_remaining_ms;
+        struct led_rgb *led = &led_buffer[T2_LED_INDEX];
         // Blend toward cyan so the pulse is also visible on a bright white background.
         led->r = (led->r * base_ms + (max / 8) * pulse_remaining_ms) / T2_PULSE_DURATION_MS;
         led->g = (led->g * base_ms + (max / 2) * pulse_remaining_ms) / T2_PULSE_DURATION_MS;
         led->b = (led->b * base_ms + (max * 3 / 4) * pulse_remaining_ms) / T2_PULSE_DURATION_MS;
+#endif
     }
 #endif
 
@@ -576,11 +599,7 @@ void zmk_rgb_set_ext_power(void) {
         LOG_ERR("Unable to examine EXT_POWER: %d", c_power);
         c_power = 0;
     }
-    int desired_state = state.on || state.status_active;
-
-#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
-    desired_state |= atomic_get(&t2_pulse_remaining_ms) > 0;
-#endif
+    int desired_state = state.on || state.status_active || glove80_key_lighting_active();
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
     // force power off, when battery low (<10%)
@@ -648,6 +667,44 @@ void zmk_rgb_underglow_glove80_key_pressed(uint32_t position) {
 
     atomic_set(&t2_pulse_requested, 1);
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &t2_pulse_work, K_NO_WAIT);
+}
+#endif
+
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+static void reactive_led_update(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(reactive_led_work, reactive_led_update);
+
+static bool reactive_led_has_power(void) {
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
+    return zmk_battery_state_of_charge() >= 10;
+#else
+    return true;
+#endif
+}
+
+static void reactive_led_update(struct k_work *work) {
+    const bool active = reactive_led_has_power() && zmk_glove80_reactive_led_render(k_uptime_get());
+    const bool was_active = atomic_set(&reactive_led_active, active) != 0;
+
+    if (active && !was_active) {
+        zmk_rgb_set_ext_power();
+    }
+    if (active || was_active) {
+        zmk_led_write_pixels();
+    }
+    if (active) {
+        k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work,
+                                  K_MSEC(REACTIVE_LED_FRAME_MS));
+    } else if (was_active) {
+        zmk_rgb_set_ext_power();
+    }
+}
+
+void zmk_rgb_underglow_glove80_key_changed(uint32_t position, bool pressed) {
+    if (led_strip && (!pressed || reactive_led_has_power()) &&
+        zmk_glove80_reactive_led_key_changed(position, pressed)) {
+        k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &reactive_led_work, K_NO_WAIT);
+    }
 }
 #endif
 
@@ -728,7 +785,7 @@ static void zmk_rgb_underglow_status_update(struct k_timer *timer) {
         k_timer_stop(&underglow_status_update_timer);
     }
     if (!k_work_is_pending(&underglow_write_work)) {
-#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+#if GLOVE80_KEY_LIGHTING_ENABLED
         k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &underglow_write_work);
 #else
         k_work_submit(&underglow_write_work);
@@ -752,7 +809,7 @@ int zmk_rgb_underglow_status(void) {
         }
     }
     state.status_active = true;
-#if !IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+#if !GLOVE80_KEY_LIGHTING_ENABLED
     zmk_led_write_pixels();
 #endif
     zmk_rgb_set_ext_power();

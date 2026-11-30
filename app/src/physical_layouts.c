@@ -23,7 +23,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 
-#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE) || IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
 #include <zmk/rgb_underglow.h>
 #endif
 
@@ -215,7 +215,9 @@ static void zmk_physical_layouts_kscan_process_msgq(struct k_work *item) {
 
         LOG_DBG("Row: %d, col: %d, position: %d, pressed: %s", ev.row, ev.column, position,
                 (pressed ? "true" : "false"));
-#if IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
+#if IS_ENABLED(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+        zmk_rgb_underglow_glove80_key_changed(position, pressed);
+#elif IS_ENABLED(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
         if (pressed) {
             zmk_rgb_underglow_glove80_key_pressed(position);
         }

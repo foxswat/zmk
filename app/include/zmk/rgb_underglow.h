@@ -32,3 +32,7 @@ int zmk_rgb_underglow_status(void);
 #if defined(CONFIG_ZMK_GLOVE80_T2_LED_PULSE)
 void zmk_rgb_underglow_glove80_key_pressed(uint32_t position);
 #endif
+
+#if defined(CONFIG_ZMK_GLOVE80_REACTIVE_LED)
+void zmk_rgb_underglow_glove80_key_changed(uint32_t position, bool pressed);
+#endif

@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <zephyr/drivers/led_strip.h>
+
+bool zmk_glove80_reactive_led_key_changed(uint32_t position, bool pressed);
+bool zmk_glove80_reactive_led_render(int64_t now);
+void zmk_glove80_reactive_led_blend(struct led_rgb *pixels, uint8_t max_channel);

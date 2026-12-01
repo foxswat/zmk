@@ -15,7 +15,7 @@
 #define RIGHT_T2_POSITION 56
 #define ESCAPE_POSITION 34
 #define ENTER_POSITION 73
-#define RIPPLE_RADIUS 220
+#define RIPPLE_RADIUS 150
 #define RIPPLE_TRAVEL_MS_PER_KEY 48
 #define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
@@ -248,8 +248,8 @@ static void render_typing(const struct feedback_pulse *pulse, int elapsed_ms) {
             continue;
         }
 
-        // Keep the wider outer ring dim and tint it from teal toward muted violet.
-        const int peak = 135 - distance * 72 / RIPPLE_RADIUS;
+        const int peak = 135 - distance * 60 / RIPPLE_RADIUS;
+        // Tint the wave from teal at the key to muted violet at the edge.
         const struct led_rgb color = {.r = 24 + distance * 67 / RIPPLE_RADIUS,
                                       .g = 150 - distance * 92 / RIPPLE_RADIUS,
                                       .b = 135 + distance * 10 / RIPPLE_RADIUS};

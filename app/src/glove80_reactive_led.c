@@ -21,9 +21,11 @@
 #define RIPPLE_TRAVEL_MS_PER_KEY 48
 #define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
-#define ACCENT_DURATION_MS 105
-#define DELETE_STEP_MS 28
-#define DELETE_FADE_MS 64
+#define ACCENT_DURATION_MS 125
+#define ESCAPE_STEP_MS 30
+#define ENTER_STEP_MS 28
+#define DELETE_STEP_MS 36
+#define DELETE_FADE_MS 80
 #define MAX_PULSES 8
 
 #define SHIFT_MODIFIERS (MOD_LSFT | MOD_RSFT)
@@ -343,15 +345,15 @@ static bool render_pulse(const struct feedback_pulse *pulse, int64_t elapsed_ms)
         }
         render_typing(pulse, elapsed_ms);
     } else if (pulse->feedback == GLOVE80_FEEDBACK_ESCAPE && position == ESCAPE_POSITION) {
-        if (elapsed_ms >= ACCENT_DURATION_MS + 2 * 26) {
+        if (elapsed_ms >= ACCENT_DURATION_MS + (int)(ARRAY_SIZE(escape_path) - 1) * ESCAPE_STEP_MS) {
             return false;
         }
-        render_path(escape_path, ARRAY_SIZE(escape_path), elapsed_ms, 26, false, color);
+        render_path(escape_path, ARRAY_SIZE(escape_path), elapsed_ms, ESCAPE_STEP_MS, false, color);
     } else if (pulse->feedback == GLOVE80_FEEDBACK_ENTER && position == ENTER_POSITION) {
-        if (elapsed_ms >= ACCENT_DURATION_MS + 3 * 22) {
+        if (elapsed_ms >= ACCENT_DURATION_MS + (int)(ARRAY_SIZE(enter_path) - 1) * ENTER_STEP_MS) {
             return false;
         }
-        render_path(enter_path, ARRAY_SIZE(enter_path), elapsed_ms, 22, true, color);
+        render_path(enter_path, ARRAY_SIZE(enter_path), elapsed_ms, ENTER_STEP_MS, true, color);
     } else if (pulse->feedback == GLOVE80_FEEDBACK_DELETE) {
         return render_delete(position, elapsed_ms, color);
     } else {

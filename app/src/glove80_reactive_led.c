@@ -15,9 +15,9 @@
 #define RIGHT_T2_POSITION 56
 #define ESCAPE_POSITION 34
 #define ENTER_POSITION 73
-#define RIPPLE_RADIUS 225
-#define RIPPLE_TRAVEL_MS_PER_KEY 52
-#define RIPPLE_FADE_MS 100
+#define RIPPLE_RADIUS 150
+#define RIPPLE_TRAVEL_MS_PER_KEY 48
+#define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
 #define ACCENT_DURATION_MS 105
 #define MAX_PULSES 8
@@ -60,14 +60,14 @@ static struct reactive_key_state key_state = {.enabled = true};
 static struct reactive_pixel frame[ARRAY_SIZE(glove80_reactive_led_layout)];
 
 static const struct led_rgb palette[GLOVE80_FEEDBACK_COUNT] = {
-    [GLOVE80_FEEDBACK_ESCAPE] = {.r = 255, .g = 34, .b = 15},
-    [GLOVE80_FEEDBACK_ENTER] = {.r = 255, .g = 177, .b = 84},
-    [GLOVE80_FEEDBACK_CANCEL] = {.r = 255, .g = 34, .b = 15},
-    [GLOVE80_FEEDBACK_SHIFT_CHORD] = {.r = 255, .g = 153, .b = 32},
-    [GLOVE80_FEEDBACK_CTRL_CHORD] = {.r = 255, .g = 62, .b = 24},
-    [GLOVE80_FEEDBACK_ALT_CHORD] = {.r = 255, .g = 102, .b = 24},
-    [GLOVE80_FEEDBACK_GUI_CHORD] = {.r = 255, .g = 196, .b = 111},
-    [GLOVE80_FEEDBACK_VOICE_HELD] = {.r = 255, .g = 220, .b = 166},
+    [GLOVE80_FEEDBACK_ESCAPE] = {.r = 255, .g = 130, .b = 25},
+    [GLOVE80_FEEDBACK_ENTER] = {.r = 105, .g = 220, .b = 255},
+    [GLOVE80_FEEDBACK_CANCEL] = {.r = 255, .g = 130, .b = 25},
+    [GLOVE80_FEEDBACK_SHIFT_CHORD] = {.r = 12, .g = 205, .b = 245},
+    [GLOVE80_FEEDBACK_CTRL_CHORD] = {.r = 55, .g = 118, .b = 255},
+    [GLOVE80_FEEDBACK_ALT_CHORD] = {.r = 165, .g = 72, .b = 255},
+    [GLOVE80_FEEDBACK_GUI_CHORD] = {.r = 155, .g = 195, .b = 245},
+    [GLOVE80_FEEDBACK_VOICE_HELD] = {.r = 8, .g = 210, .b = 113},
 };
 
 static int led_at_position(uint32_t position) {
@@ -248,11 +248,10 @@ static void render_typing(const struct feedback_pulse *pulse, int elapsed_ms) {
             continue;
         }
 
-        const int peak = 210 - distance * 75 / RIPPLE_RADIUS;
-        // Amber at impact, orange-red as the wave reaches the next keys.
-        const struct led_rgb color = {.r = 255,
-                                      .g = 158 - distance * 119 / RIPPLE_RADIUS,
-                                      .b = 45 - distance * 34 / RIPPLE_RADIUS};
+        const int peak = 135 - distance * 60 / RIPPLE_RADIUS;
+        const struct led_rgb color = {.r = 12 + distance * 88 / RIPPLE_RADIUS,
+                                      .g = 135 - distance * 68 / RIPPLE_RADIUS,
+                                      .b = 192};
         paint(led, color, peak * (RIPPLE_FADE_MS - age_ms) / RIPPLE_FADE_MS);
     }
 }

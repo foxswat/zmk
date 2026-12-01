@@ -15,7 +15,7 @@
 #define RIGHT_T2_POSITION 56
 #define ESCAPE_POSITION 34
 #define ENTER_POSITION 73
-#define RIPPLE_RADIUS 150
+#define RIPPLE_RADIUS 220
 #define RIPPLE_TRAVEL_MS_PER_KEY 48
 #define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
@@ -60,14 +60,14 @@ static struct reactive_key_state key_state = {.enabled = true};
 static struct reactive_pixel frame[ARRAY_SIZE(glove80_reactive_led_layout)];
 
 static const struct led_rgb palette[GLOVE80_FEEDBACK_COUNT] = {
-    [GLOVE80_FEEDBACK_ESCAPE] = {.r = 255, .g = 130, .b = 25},
-    [GLOVE80_FEEDBACK_ENTER] = {.r = 105, .g = 220, .b = 255},
-    [GLOVE80_FEEDBACK_CANCEL] = {.r = 255, .g = 130, .b = 25},
-    [GLOVE80_FEEDBACK_SHIFT_CHORD] = {.r = 12, .g = 205, .b = 245},
-    [GLOVE80_FEEDBACK_CTRL_CHORD] = {.r = 55, .g = 118, .b = 255},
-    [GLOVE80_FEEDBACK_ALT_CHORD] = {.r = 165, .g = 72, .b = 255},
-    [GLOVE80_FEEDBACK_GUI_CHORD] = {.r = 155, .g = 195, .b = 245},
-    [GLOVE80_FEEDBACK_VOICE_HELD] = {.r = 8, .g = 210, .b = 113},
+    [GLOVE80_FEEDBACK_ESCAPE] = {.r = 220, .g = 126, .b = 52},
+    [GLOVE80_FEEDBACK_ENTER] = {.r = 144, .g = 207, .b = 214},
+    [GLOVE80_FEEDBACK_CANCEL] = {.r = 220, .g = 126, .b = 52},
+    [GLOVE80_FEEDBACK_SHIFT_CHORD] = {.r = 39, .g = 177, .b = 170},
+    [GLOVE80_FEEDBACK_CTRL_CHORD] = {.r = 74, .g = 111, .b = 181},
+    [GLOVE80_FEEDBACK_ALT_CHORD] = {.r = 138, .g = 90, .b = 178},
+    [GLOVE80_FEEDBACK_GUI_CHORD] = {.r = 155, .g = 167, .b = 182},
+    [GLOVE80_FEEDBACK_VOICE_HELD] = {.r = 44, .g = 191, .b = 138},
 };
 
 static int led_at_position(uint32_t position) {
@@ -248,10 +248,11 @@ static void render_typing(const struct feedback_pulse *pulse, int elapsed_ms) {
             continue;
         }
 
-        const int peak = 135 - distance * 60 / RIPPLE_RADIUS;
-        const struct led_rgb color = {.r = 12 + distance * 88 / RIPPLE_RADIUS,
-                                      .g = 135 - distance * 68 / RIPPLE_RADIUS,
-                                      .b = 192};
+        // Keep the wider outer ring dim and tint it from teal toward muted violet.
+        const int peak = 135 - distance * 72 / RIPPLE_RADIUS;
+        const struct led_rgb color = {.r = 24 + distance * 67 / RIPPLE_RADIUS,
+                                      .g = 150 - distance * 92 / RIPPLE_RADIUS,
+                                      .b = 135 + distance * 10 / RIPPLE_RADIUS};
         paint(led, color, peak * (RIPPLE_FADE_MS - age_ms) / RIPPLE_FADE_MS);
     }
 }

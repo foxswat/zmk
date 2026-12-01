@@ -26,6 +26,7 @@
 #define ENTER_STEP_MS 28
 #define DELETE_STEP_MS 36
 #define DELETE_FADE_MS 80
+#define DELETE_REPEAT_MS (DELETE_FADE_MS + 2 * DELETE_STEP_MS + 16)
 #define MAX_PULSES 8
 
 #define SHIFT_MODIFIERS (MOD_LSFT | MOD_RSFT)
@@ -56,6 +57,7 @@ struct reactive_key_state {
     bool enabled;
     bool physical_down[ARRAY_SIZE(glove80_reactive_led_layout)];
     uint8_t held[ARRAY_SIZE(glove80_reactive_led_layout)];
+    int64_t held_delete_started_at;
 };
 
 struct reactive_pixel {
@@ -250,6 +252,11 @@ bool zmk_glove80_reactive_led_feedback(uint32_t position, enum glove80_feedback 
             update = key_state.enabled;
         }
     } else if (key_state.enabled) {
+        if (feedback == GLOVE80_FEEDBACK_DELETE && position == CTRL_H_POSITION &&
+            key_state.physical_down[led]) {
+            key_state.held[led] = GLOVE80_FEEDBACK_DELETE;
+            key_state.held_delete_started_at = now;
+        }
         resolve_pulse(led, feedback, now);
         update = true;
     }
@@ -384,6 +391,17 @@ bool zmk_glove80_reactive_led_render(int64_t now, bool *animating) {
     for (size_t led = 0; led < ARRAY_SIZE(frame); led++) {
         const enum glove80_feedback held = snapshot.held[led];
         if (held == GLOVE80_FEEDBACK_NONE) {
+            continue;
+        }
+
+        if (held == GLOVE80_FEEDBACK_DELETE) {
+            const int64_t held_ms = now - snapshot.held_delete_started_at;
+            // The initial sweep is rendered by the press pulse above.
+            if (held_ms >= DELETE_REPEAT_MS) {
+                render_delete(CTRL_H_POSITION, held_ms % DELETE_REPEAT_MS, palette[held]);
+            }
+            *animating = true;
+            active = true;
             continue;
         }
 

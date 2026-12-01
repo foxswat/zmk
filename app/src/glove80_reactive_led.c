@@ -20,6 +20,7 @@
 #define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
 #define ACCENT_DURATION_MS 105
+#define DELETE_FADE_MS 84
 #define MAX_PULSES 8
 
 #define SHIFT_MODIFIERS (MOD_LSFT | MOD_RSFT)
@@ -61,13 +62,17 @@ static struct reactive_pixel frame[ARRAY_SIZE(glove80_reactive_led_layout)];
 
 static const struct led_rgb palette[GLOVE80_FEEDBACK_COUNT] = {
     [GLOVE80_FEEDBACK_ESCAPE] = {.r = 220, .g = 126, .b = 52},
-    [GLOVE80_FEEDBACK_ENTER] = {.r = 144, .g = 207, .b = 214},
+    [GLOVE80_FEEDBACK_ENTER] = {.r = 204, .g = 224, .b = 232},
     [GLOVE80_FEEDBACK_CANCEL] = {.r = 220, .g = 126, .b = 52},
     [GLOVE80_FEEDBACK_SHIFT_CHORD] = {.r = 39, .g = 177, .b = 170},
     [GLOVE80_FEEDBACK_CTRL_CHORD] = {.r = 74, .g = 111, .b = 181},
     [GLOVE80_FEEDBACK_ALT_CHORD] = {.r = 138, .g = 90, .b = 178},
     [GLOVE80_FEEDBACK_GUI_CHORD] = {.r = 155, .g = 167, .b = 182},
     [GLOVE80_FEEDBACK_VOICE_HELD] = {.r = 44, .g = 191, .b = 138},
+    [GLOVE80_FEEDBACK_DELETE] = {.r = 188, .g = 66, .b = 112},
+    [GLOVE80_FEEDBACK_TAB] = {.r = 114, .g = 83, .b = 146},
+    [GLOVE80_FEEDBACK_SPACE] = {.r = 62, .g = 82, .b = 94},
+    [GLOVE80_FEEDBACK_NAVIGATION] = {.r = 42, .g = 126, .b = 109},
 };
 
 static int led_at_position(uint32_t position) {
@@ -88,6 +93,7 @@ static bool position_waits_for_keycode(uint32_t position) {
 
 enum glove80_feedback zmk_glove80_feedback_classify(uint32_t position, uint32_t keycode,
                                                     uint8_t modifiers) {
+    enum glove80_feedback unmodified = GLOVE80_FEEDBACK_NONE;
     switch (keycode) {
     case LSHFT:
     case RSHFT:
@@ -110,6 +116,15 @@ enum glove80_feedback zmk_glove80_feedback_classify(uint32_t position, uint32_t 
     case RET:
     case KP_ENTER:
         return GLOVE80_FEEDBACK_ENTER;
+    case BACKSPACE:
+    case DELETE:
+        return GLOVE80_FEEDBACK_DELETE;
+    case TAB:
+        unmodified = GLOVE80_FEEDBACK_TAB;
+        break;
+    case SPACE:
+        unmodified = GLOVE80_FEEDBACK_SPACE;
+        break;
     case C:
         if (modifiers && !(modifiers & ~CTRL_MODIFIERS)) {
             return GLOVE80_FEEDBACK_CANCEL;
@@ -122,6 +137,13 @@ enum glove80_feedback zmk_glove80_feedback_classify(uint32_t position, uint32_t 
         if (modifiers & SHIFT_MODIFIERS) {
             return GLOVE80_FEEDBACK_SHIFT_CHORD;
         }
+        unmodified = GLOVE80_FEEDBACK_NAVIGATION;
+        break;
+    case HOME:
+    case END:
+    case PG_UP:
+    case PG_DN:
+        unmodified = GLOVE80_FEEDBACK_NAVIGATION;
         break;
     }
 
@@ -136,6 +158,9 @@ enum glove80_feedback zmk_glove80_feedback_classify(uint32_t position, uint32_t 
     }
     if (modifiers & GUI_MODIFIERS) {
         return GLOVE80_FEEDBACK_GUI_CHORD;
+    }
+    if (unmodified != GLOVE80_FEEDBACK_NONE) {
+        return unmodified;
     }
     return position_waits_for_keycode(position) ? GLOVE80_FEEDBACK_TYPING : GLOVE80_FEEDBACK_NONE;
 }
@@ -211,7 +236,7 @@ bool zmk_glove80_reactive_led_feedback(uint32_t position, enum glove80_feedback 
     const int64_t now = k_uptime_get();
     const k_spinlock_key_t lock = k_spin_lock(&key_state_lock);
     bool update = false;
-    if (feedback >= GLOVE80_FEEDBACK_SHIFT_HELD) {
+    if (feedback >= GLOVE80_FEEDBACK_SHIFT_HELD && feedback <= GLOVE80_FEEDBACK_VOICE_HELD) {
         // A delayed split feedback message must not relight an already released key.
         if (key_state.physical_down[led]) {
             key_state.held[led] = feedback;
@@ -294,6 +319,13 @@ static bool render_pulse(const struct feedback_pulse *pulse, int64_t elapsed_ms)
             return false;
         }
         render_path(enter_path, ARRAY_SIZE(enter_path), elapsed_ms, 22, true, color);
+    } else if (pulse->feedback == GLOVE80_FEEDBACK_DELETE) {
+        if (elapsed_ms >= DELETE_FADE_MS) {
+            return false;
+        }
+        // Drop sharply after the initial flash, like erasing the light at this key.
+        const int remaining = DELETE_FADE_MS - (int)elapsed_ms;
+        paint(pulse->led, color, 220 * remaining * remaining / (DELETE_FADE_MS * DELETE_FADE_MS));
     } else {
         if (elapsed_ms >= ACCENT_DURATION_MS) {
             return false;

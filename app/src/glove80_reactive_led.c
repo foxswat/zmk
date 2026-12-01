@@ -15,12 +15,15 @@
 #define RIGHT_T2_POSITION 56
 #define ESCAPE_POSITION 34
 #define ENTER_POSITION 73
+#define BACKSPACE_POSITION 69
+#define CTRL_H_POSITION 40
 #define RIPPLE_RADIUS 150
 #define RIPPLE_TRAVEL_MS_PER_KEY 48
 #define RIPPLE_FADE_MS 78
 #define RIPPLE_DURATION_MS (RIPPLE_RADIUS * RIPPLE_TRAVEL_MS_PER_KEY / 100 + RIPPLE_FADE_MS)
 #define ACCENT_DURATION_MS 105
-#define DELETE_FADE_MS 84
+#define DELETE_STEP_MS 28
+#define DELETE_FADE_MS 64
 #define MAX_PULSES 8
 
 #define SHIFT_MODIFIERS (MOD_LSFT | MOD_RSFT)
@@ -35,6 +38,8 @@ BUILD_ASSERT(ARRAY_SIZE(glove80_reactive_led_layout) ==
 // right thumb across Space to the closest bridge into the main keywell.
 static const uint8_t escape_path[] = {36, 35, ESCAPE_POSITION};
 static const uint8_t enter_path[] = {ENTER_POSITION, 74, 75, 76};
+static const uint8_t backspace_path[] = {71, 70, BACKSPACE_POSITION};
+static const uint8_t ctrl_h_delete_path[] = {42, 41, CTRL_H_POSITION};
 
 struct feedback_pulse {
     int64_t started_at;
@@ -297,6 +302,34 @@ static void render_path(const uint8_t *path, size_t count, int elapsed_ms, int i
     }
 }
 
+static bool render_delete(uint8_t position, int64_t elapsed_ms, struct led_rgb color) {
+    const uint8_t *path = &position;
+    size_t count = 1;
+    if (position == BACKSPACE_POSITION) {
+        path = backspace_path;
+        count = ARRAY_SIZE(backspace_path);
+    } else if (position == CTRL_H_POSITION) {
+        path = ctrl_h_delete_path;
+        count = ARRAY_SIZE(ctrl_h_delete_path);
+    }
+
+    if (elapsed_ms >= DELETE_FADE_MS + (int)(count - 1) * DELETE_STEP_MS) {
+        return false;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const int age_ms = (int)elapsed_ms - (int)i * DELETE_STEP_MS;
+        if (age_ms < 0 || age_ms >= DELETE_FADE_MS) {
+            continue;
+        }
+
+        const int remaining = DELETE_FADE_MS - age_ms;
+        const int peak = 220 - 20 * (int)(count - 1 - i);
+        paint(led_at_position(path[i]), color,
+              peak * remaining * remaining / (DELETE_FADE_MS * DELETE_FADE_MS));
+    }
+    return true;
+}
+
 static bool render_pulse(const struct feedback_pulse *pulse, int64_t elapsed_ms) {
     if (elapsed_ms < 0) {
         return true;
@@ -320,12 +353,7 @@ static bool render_pulse(const struct feedback_pulse *pulse, int64_t elapsed_ms)
         }
         render_path(enter_path, ARRAY_SIZE(enter_path), elapsed_ms, 22, true, color);
     } else if (pulse->feedback == GLOVE80_FEEDBACK_DELETE) {
-        if (elapsed_ms >= DELETE_FADE_MS) {
-            return false;
-        }
-        // Drop sharply after the initial flash, like erasing the light at this key.
-        const int remaining = DELETE_FADE_MS - (int)elapsed_ms;
-        paint(pulse->led, color, 220 * remaining * remaining / (DELETE_FADE_MS * DELETE_FADE_MS));
+        return render_delete(position, elapsed_ms, color);
     } else {
         if (elapsed_ms >= ACCENT_DURATION_MS) {
             return false;
